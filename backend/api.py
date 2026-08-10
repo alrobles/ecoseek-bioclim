@@ -14,7 +14,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-DATA_DIR = Path(os.environ.get("BIOCLIM_DATA_DIR", "/data"))
+DATA_DIR_9KM = Path(os.environ.get("BIOCLIM_DATA_DIR_9KM", "/data"))
+DATA_DIR_1KM = Path(os.environ.get("BIOCLIM_DATA_DIR_1KM", "/data-1km"))
 PORT = int(os.environ.get("BIOCLIM_PORT", "8650"))
 BASE_URL = "https://bioclim.ecoseek.org"
 
@@ -49,11 +50,15 @@ if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
-def _scan_years() -> Dict[str, List[str]]:
+def _data_dir(dataset: str = "9km") -> Path:
+    return DATA_DIR_1KM if dataset == "1km" else DATA_DIR_9KM
+
+
+def _scan_years(data_dir: Path) -> Dict[str, List[str]]:
     result = {}
-    if not DATA_DIR.exists():
+    if not data_dir.exists():
         return result
-    for year_dir in sorted(DATA_DIR.iterdir()):
+    for year_dir in sorted(data_dir.iterdir()):
         if year_dir.is_dir() and re.match(r"^\d{4}$", year_dir.name):
             tifs = sorted(f.name for f in year_dir.glob("*.tif"))
             if tifs:
@@ -111,6 +116,20 @@ CSS_V2 = """
   }
   a { color: var(--primary); text-decoration: none; transition: opacity var(--transition); }
   a:hover { opacity: 0.8; }
+
+  .dataset-toggle {
+    display: inline-flex; gap: 0.35rem;
+    padding: 0.35rem; background: var(--bg); border: 1px solid var(--border);
+    border-radius: 10px; margin-top: 1.2rem;
+  }
+  .dataset-btn {
+    border: none; background: transparent; color: var(--text-muted);
+    padding: 0.45rem 1rem; border-radius: 7px; font-weight: 600; font-size: 0.85rem;
+    cursor: pointer; transition: all var(--transition); font-family: var(--font);
+  }
+  .dataset-btn:hover { color: var(--text); }
+  .dataset-btn-active { background: var(--primary); color: white !important; }
+  .dataset-btn-active:hover { color: white; }
 
   /* ── Nav ── */
   .nav {
@@ -306,16 +325,18 @@ CSS_V2 = """
 """
 
 
-def _nav(active: str = ""):
+def _nav(active: str = "", dataset: str = "9km"):
+    home = f"/?dataset={dataset}" if dataset != "9km" else "/"
+    api_qs = f"?dataset={dataset}" if dataset != "9km" else ""
     return f"""
     <nav class="nav">
       <div class="nav-inner">
-        <a href="/" class="nav-brand">
+        <a href="{home}" class="nav-brand">
           <img src="/static/ecoseek-logo.svg" alt="EcoSeek">
           <span>Bioclim</span>
         </a>
         <div class="nav-links">
-          <a href="/api/summary">API</a>
+          <a href="/api/summary{api_qs}">API</a>
           <a href="https://github.com/alrobles/ecoseek-bioclim">GitHub</a>
           <a href="https://ecoseek.org">EcoSeek</a>
           <button class="theme-toggle" onclick="toggleTheme()" title="Toggle dark mode">◐</button>
@@ -339,11 +360,19 @@ THEME_JS = """
 
 # ── Landing page ────────────────────────────────────────────────────────────
 @app.get("/", response_class=HTMLResponse)
-def index():
-    data = _scan_years()
+def index(dataset: str = Query("9km")):
+    if dataset not in {"9km", "1km"}:
+        dataset = "9km"
+    data_dir = _data_dir(dataset)
+    data = _scan_years(data_dir)
     years = sorted(data.keys())
     yr_min, yr_max = int(years[0]), int(years[-1])
     total = sum(len(f) for f in data.values())
+    res_label = "~1km (CONUS)" if dataset == "1km" else "~9km (global)"
+    active_9 = "dataset-btn-active" if dataset == "9km" else ""
+    active_1 = "dataset-btn-active" if dataset == "1km" else ""
+    api_qs = f"?dataset={dataset}" if dataset != "9km" else ""
+    api_qs_html = api_qs.replace("?", "&amp;")
 
     def var_chips(vars_dict):
         return "".join(
@@ -361,19 +390,23 @@ def index():
     {CSS_V2}
 </head>
 <body>
-    {_nav()}
+    {_nav(dataset=dataset)}
 
     <div class="hero">
         <img src="/static/ecoseek-logo.svg" alt="EcoSeek">
         <h1>EcoSeek Bioclim</h1>
-        <p class="subtitle">ERA5-Land bioclimatic variables · BIO01-BIO19 · {yr_min}–{yr_max}</p>
+        <p class="subtitle">ERA5-Land bioclimatic variables · BIO01-BIO19 · {res_label} · {yr_min}–{yr_max}</p>
+        <div class="dataset-toggle" role="group" aria-label="Dataset resolution">
+            <button class="dataset-btn {active_9}" onclick="setDataset('9km')">9 km</button>
+            <button class="dataset-btn {active_1}" onclick="setDataset('1km')">1 km</button>
+        </div>
     </div>
 
     <div class="stats">
         <div class="stat"><div class="num">{len(years)}</div><div class="lbl">Years</div></div>
         <div class="stat"><div class="num">19</div><div class="lbl">Variables</div></div>
         <div class="stat"><div class="num">{total}</div><div class="lbl">GeoTIFFs</div></div>
-        <div class="stat"><div class="num">~9km</div><div class="lbl">Resolution</div></div>
+        <div class="stat"><div class="num">{res_label}</div><div class="lbl">Resolution</div></div>
     </div>
 
     <div class="container">
@@ -427,11 +460,11 @@ def index():
         <div class="card">
             <h2>API Endpoints</h2>
             <div style="font-family:var(--mono);font-size:0.82rem;line-height:2.2">
-                <div><span style="color:var(--primary);font-weight:700">GET</span> <a href="/api/summary">/api/summary</a></div>
-                <div><span style="color:var(--primary);font-weight:700">GET</span> <a href="/api/years">/api/years</a></div>
+                <div><span style="color:var(--primary);font-weight:700">GET</span> <a href="/api/summary{api_qs}">/api/summary</a></div>
+                <div><span style="color:var(--primary);font-weight:700">GET</span> <a href="/api/years{api_qs}">/api/years</a></div>
                 <div><span style="color:var(--primary);font-weight:700">GET</span> <a href="/api/variables">/api/variables</a></div>
-                <div><span style="color:var(--primary);font-weight:700">GET</span> /api/download/{{year}}/{{file}}</div>
-                <div><span style="color:var(--primary);font-weight:700">GET</span> /api/scripts?start=X&amp;end=Y&amp;fmt=bash</div>
+                <div><span style="color:var(--primary);font-weight:700">GET</span> /api/download/{{year}}/{{file}}{api_qs}</div>
+                <div><span style="color:var(--primary);font-weight:700">GET</span> /api/scripts?start=X&amp;end=Y&amp;fmt=bash{api_qs_html}</div>
             </div>
         </div>
     </div>
@@ -447,10 +480,13 @@ def index():
     {THEME_JS}
 
     const yrMin = {yr_min}, yrMax = {yr_max};
+    const dataset = new URLSearchParams(window.location.search).get('dataset') || '9km';
+    function setDataset(d) {{ window.location.href = '/?dataset=' + d; }}
+    function dsQs(sep) {{ return dataset === '9km' ? '' : sep + 'dataset=' + dataset; }}
 
     function goToYear() {{
       const y = document.getElementById('yearInput').value;
-      if (y >= yrMin && y <= yrMax) window.location.href = '/' + y + '/';
+      if (y >= yrMin && y <= yrMax) window.location.href = '/' + y + '/' + dsQs('?');
     }}
 
     function updateRange() {{
@@ -468,7 +504,7 @@ def index():
     function updateCurl() {{
       const s = document.getElementById('rangeStart').value;
       const e = document.getElementById('rangeEnd').value;
-      const url = window.location.origin + '/api/scripts?start=' + s + '&end=' + e + '&fmt=bash';
+      const url = window.location.origin + '/api/scripts?start=' + s + '&end=' + e + '&fmt=bash' + dsQs('&');
       document.getElementById('curlCmd').innerHTML =
         '<span class="prompt">$ </span>curl -sSf <span class="str">"' + url + '"</span> <span class="flag">-o</span> bioclim.sh && bash bioclim.sh';
     }}
@@ -476,20 +512,20 @@ def index():
     function copyCurl() {{
       const s = document.getElementById('rangeStart').value;
       const e = document.getElementById('rangeEnd').value;
-      const url = window.location.origin + '/api/scripts?start=' + s + '&end=' + e + '&fmt=bash';
+      const url = window.location.origin + '/api/scripts?start=' + s + '&end=' + e + '&fmt=bash' + dsQs('&');
       navigator.clipboard.writeText('curl -sSf "' + url + '" -o bioclim.sh && bash bioclim.sh');
     }}
 
     function downloadScript() {{
       const s = document.getElementById('rangeStart').value;
       const e = document.getElementById('rangeEnd').value;
-      window.location.href = '/api/scripts?start=' + s + '&end=' + e + '&fmt=bash&download=bioclim_' + s + '-' + e + '.sh';
+      window.location.href = '/api/scripts?start=' + s + '&end=' + e + '&fmt=bash&download=bioclim_' + s + '-' + e + '.sh' + dsQs('&');
     }}
 
     function downloadUrls() {{
       const s = document.getElementById('rangeStart').value;
       const e = document.getElementById('rangeEnd').value;
-      window.location.href = '/api/scripts?start=' + s + '&end=' + e + '&fmt=urls&download=bioclim_urls_' + s + '-' + e + '.txt';
+      window.location.href = '/api/scripts?start=' + s + '&end=' + e + '&fmt=urls&download=bioclim_urls_' + s + '-' + e + '.txt' + dsQs('&');
     }}
 
     updateCurl();
@@ -500,13 +536,22 @@ def index():
 
 # ── Year browser ────────────────────────────────────────────────────────────
 @app.get("/{year}/", response_class=HTMLResponse)
-def year_browser(year: str):
-    year_dir = DATA_DIR / year
+def year_browser(year: str, dataset: str = Query("9km")):
+    if dataset not in {"9km", "1km"}:
+        dataset = "9km"
+    data_dir = _data_dir(dataset)
+    year_dir = data_dir / year
     if not year_dir.exists() or not re.match(r"^\d{4}$", year):
         raise HTTPException(status_code=404, detail="Year not found")
     files = sorted(f.name for f in year_dir.glob("*.tif"))
     if not files:
         raise HTTPException(status_code=404, detail="No files")
+
+    res_label = "~1km (CONUS)" if dataset == "1km" else "~9km (global)"
+    home = f"/?dataset={dataset}" if dataset != "9km" else "/"
+    active_9 = "dataset-btn-active" if dataset == "9km" else ""
+    active_1 = "dataset-btn-active" if dataset == "1km" else ""
+    dl_qs = f"?dataset={dataset}" if dataset != "9km" else ""
 
     rows = ""
     for fn in files:
@@ -515,10 +560,10 @@ def year_browser(year: str):
         size = _file_size_human(year_dir / fn)
         rows += f"""
         <div class="file-row">
-            <span class="file-name"><a href="/{year}/{fn}">{fn}</a></span>
+            <span class="file-name"><a href="/{year}/{fn}{dl_qs}">{fn}</a></span>
             <span class="file-desc">{desc}</span>
             <span class="file-size">{size}</span>
-            <a href="/api/download/{year}/{fn}" class="dl-btn">↓ .tif</a>
+            <a href="/api/download/{year}/{fn}{dl_qs}" class="dl-btn">↓ .tif</a>
         </div>"""
 
     return HTMLResponse(f"""<!DOCTYPE html>
@@ -531,14 +576,18 @@ def year_browser(year: str):
     {CSS_V2}
 </head>
 <body>
-    {_nav()}
+    {_nav(dataset=dataset)}
     <div class="hero" style="padding:3rem 1.5rem 2rem">
         <img src="/static/ecoseek-logo.svg" alt="EcoSeek" style="width:56px;height:56px">
         <h1>Year {year}</h1>
-        <p class="subtitle">BIO01-BIO19 · ERA5-Land · {len(files)} files</p>
+        <p class="subtitle">BIO01-BIO19 · ERA5-Land · {res_label} · {len(files)} files</p>
+        <div class="dataset-toggle" role="group" aria-label="Dataset resolution">
+            <button class="dataset-btn {active_9}" onclick="setDataset('9km')">9 km</button>
+            <button class="dataset-btn {active_1}" onclick="setDataset('1km')">1 km</button>
+        </div>
     </div>
     <div class="container">
-        <a href="/" style="display:inline-block;padding:0.5rem 0;font-size:0.9rem">← All years</a>
+        <a href="{home}" style="display:inline-block;padding:0.5rem 0;font-size:0.9rem">← All years</a>
         <div class="card">
             <h2>Files</h2>
             {rows}
@@ -550,52 +599,66 @@ def year_browser(year: str):
         <a href="https://github.com/alrobles/xclim">xclim</a> ·
         <a href="https://github.com/alrobles/ecoseek-bioclim">Source</a>
     </div>
-    <script>{THEME_JS}</script>
+    <script>{THEME_JS}
+    function setDataset(d) {{ window.location.href = '/{year}/?dataset=' + d; }}
+    </script>
 </body>
 </html>""")
 
 
 # ── API ─────────────────────────────────────────────────────────────────────
 @app.get("/api/years")
-def list_years():
-    data = _scan_years()
-    return {"years": sorted(data.keys()), "count": len(data)}
+def list_years(dataset: str = Query("9km")):
+    if dataset not in {"9km", "1km"}:
+        dataset = "9km"
+    data = _scan_years(_data_dir(dataset))
+    return {"years": sorted(data.keys()), "count": len(data), "dataset": dataset}
 
 @app.get("/api/variables")
 def list_variables():
     return {"variables": BIOCLIM_VARS}
 
 @app.get("/api/summary")
-def summary():
-    data = _scan_years()
+def summary(dataset: str = Query("9km")):
+    if dataset not in {"9km", "1km"}:
+        dataset = "9km"
+    data_dir = _data_dir(dataset)
+    data = _scan_years(data_dir)
     inventory = {}
     for year, files in data.items():
         vars_in_year = sorted(set(f.split("_")[0] for f in files if f.endswith(".tif")))
         inventory[year] = {"count": len(files), "variables": vars_in_year}
+    res = "~1km (CONUS)" if dataset == "1km" else "~0.1° (~9km, global)"
     return {
-        "source": "ERA5-Land", "spatial_resolution": "~0.1° (~9km)",
+        "source": "ERA5-Land", "spatial_resolution": res, "dataset": dataset,
         "temporal_coverage": f"{min(data.keys())}-{max(data.keys())}" if data else "N/A",
         "variables": BIOCLIM_VARS, "years": inventory,
         "total_files": sum(len(f) for f in data.values()),
     }
 
 @app.get("/api/download/{year}/{filename}")
-def download_file(year: str, filename: str):
-    filepath = DATA_DIR / year / filename
+def download_file(year: str, filename: str, dataset: str = Query("9km")):
+    if dataset not in {"9km", "1km"}:
+        dataset = "9km"
+    filepath = _data_dir(dataset) / year / filename
     if not filepath.exists() or not filepath.is_file():
         raise HTTPException(status_code=404, detail="File not found")
     return FileResponse(filepath, media_type="image/tiff", filename=filename)
 
 @app.get("/api/scripts")
-def generate_scripts(start: int = Query(1980), end: int = Query(2020), fmt: str = Query("bash"), download: str = Query(None)):
-    script = _dl_script(start, end, fmt)
+def generate_scripts(start: int = Query(1980), end: int = Query(2020), fmt: str = Query("bash"), download: str = Query(None), dataset: str = Query("9km")):
+    if dataset not in {"9km", "1km"}:
+        dataset = "9km"
+    script = _dl_script(start, end, fmt, dataset)
     if download:
         return PlainTextResponse(script, headers={"Content-Disposition": f'attachment; filename="{download}"'})
     return PlainTextResponse(script)
 
 @app.get("/{year}/{filename}")
-def direct_download(year: str, filename: str):
-    filepath = DATA_DIR / year / filename
+def direct_download(year: str, filename: str, dataset: str = Query("9km")):
+    if dataset not in {"9km", "1km"}:
+        dataset = "9km"
+    filepath = _data_dir(dataset) / year / filename
     if not filepath.exists() or not filepath.is_file():
         raise HTTPException(status_code=404, detail="File not found")
     if not re.match(r"^bio\d{2}_\d{4}\.tif$", filename):
@@ -603,24 +666,29 @@ def direct_download(year: str, filename: str):
     return FileResponse(filepath, media_type="image/tiff", filename=filename)
 
 
-def _dl_script(start: int, end: int, fmt: str) -> str:
-    years = _scan_years()
+def _dl_script(start: int, end: int, fmt: str, dataset: str = "9km") -> str:
+    if dataset not in {"9km", "1km"}:
+        dataset = "9km"
+    data_dir = _data_dir(dataset)
+    years = _scan_years(data_dir)
     valid = [y for y in years if start <= int(y) <= end]
+    ds_qs = f"?dataset={dataset}" if dataset != "9km" else ""
     lines = []
     if fmt == "bash":
         lines.append(f"#!/bin/bash")
-        lines.append(f"# EcoSeek Bioclim — ERA5-Land BIO01-BIO19 ({start}-{end})")
+        lines.append(f"# EcoSeek Bioclim — ERA5-Land BIO01-BIO19 ({start}-{end}) — {dataset}")
         lines.append(f"# {len(valid)} years × 19 variables = {len(valid)*19} files")
         lines.append(f"set -e\ncd \"$(mktemp -d)\"")
         for y in valid:
             lines.append(f"mkdir -p {y}")
             for v in BIOCLIM_VARS:
-                lines.append(f"curl -sSfO {BASE_URL}/api/download/{y}/{v}_{y}.tif")
+                url = f"{BASE_URL}/api/download/{y}/{v}_{y}.tif{ds_qs}"
+                lines.append(f"curl -sSf -o {y}/{v}_{y}.tif {url}")
         lines.append(f'\necho "Done: {len(valid)*19} files in $(pwd)"')
     elif fmt == "urls":
         for y in valid:
             for v in BIOCLIM_VARS:
-                lines.append(f"{BASE_URL}/api/download/{y}/{v}_{y}.tif")
+                lines.append(f"{BASE_URL}/api/download/{y}/{v}_{y}.tif{ds_qs}")
     return "\n".join(lines)
 
 
