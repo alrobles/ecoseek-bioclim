@@ -19,10 +19,12 @@ services:
     ports:
       - "127.0.0.1:8650:8650"
     environment:
-      BIOCLIM_DATA_DIR: "/data"
+      BIOCLIM_DATA_DIR_9KM: "/data"
+      BIOCLIM_DATA_DIR_1KM: "/data-1km"
       BIOCLIM_PORT: "8650"
     volumes:
       - /media/reumanlab/TOSHIBA_EXT/era5-bioclim:/data:ro
+      - /media/reumanlab/TOSHIBA_EXT/era5-bioclim-1km:/data-1km:ro
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:8650/api/years"]
