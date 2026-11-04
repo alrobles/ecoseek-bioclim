@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 
 DATA_DIR_9KM = Path(os.environ.get("BIOCLIM_DATA_DIR_9KM", "/data"))
 DATA_DIR_1KM = Path(os.environ.get("BIOCLIM_DATA_DIR_1KM", "/data-1km"))
+DATA_DIR_1KM_GLOBAL = Path(os.environ.get("BIOCLIM_DATA_DIR_1KM_GLOBAL", "/data-1km-global"))
 PORT = int(os.environ.get("BIOCLIM_PORT", "8650"))
 BASE_URL = "https://bioclim.ecoseek.org"
 
@@ -51,6 +52,8 @@ if STATIC_DIR.exists():
 
 
 def _data_dir(dataset: str = "9km") -> Path:
+    if dataset == "1kmglobal":
+        return DATA_DIR_1KM_GLOBAL
     return DATA_DIR_1KM if dataset == "1km" else DATA_DIR_9KM
 
 
@@ -361,16 +364,17 @@ THEME_JS = """
 # ── Landing page ────────────────────────────────────────────────────────────
 @app.get("/", response_class=HTMLResponse)
 def index(dataset: str = Query("9km")):
-    if dataset not in {"9km", "1km"}:
+    if dataset not in {"9km", "1km", "1kmglobal"}:
         dataset = "9km"
     data_dir = _data_dir(dataset)
     data = _scan_years(data_dir)
     years = sorted(data.keys())
     yr_min, yr_max = int(years[0]), int(years[-1])
     total = sum(len(f) for f in data.values())
-    res_label = "~1km (CONUS)" if dataset == "1km" else "~9km (global)"
+    res_label = "~1km (GLOBAL)" if dataset == "1kmglobal" else ("~1km (CONUS)" if dataset == "1km" else "~9km (global)")
     active_9 = "dataset-btn-active" if dataset == "9km" else ""
     active_1 = "dataset-btn-active" if dataset == "1km" else ""
+    active_g = "dataset-btn-active" if dataset == "1kmglobal" else ""
     api_qs = f"?dataset={dataset}" if dataset != "9km" else ""
     api_qs_html = api_qs.replace("?", "&amp;")
 
@@ -398,7 +402,8 @@ def index(dataset: str = Query("9km")):
         <p class="subtitle">ERA5-Land bioclimatic variables · BIO01-BIO19 · {res_label} · {yr_min}–{yr_max}</p>
         <div class="dataset-toggle" role="group" aria-label="Dataset resolution">
             <button class="dataset-btn {active_9}" onclick="setDataset('9km')">9 km</button>
-            <button class="dataset-btn {active_1}" onclick="setDataset('1km')">1 km</button>
+            <button class="dataset-btn {active_1}" onclick="setDataset('1km')">1 km · CONUS</button>
+            <button class="dataset-btn {active_g}" onclick="setDataset('1kmglobal')">1 km · GLOBAL</button>
         </div>
     </div>
 
@@ -537,7 +542,7 @@ def index(dataset: str = Query("9km")):
 # ── Year browser ────────────────────────────────────────────────────────────
 @app.get("/{year}/", response_class=HTMLResponse)
 def year_browser(year: str, dataset: str = Query("9km")):
-    if dataset not in {"9km", "1km"}:
+    if dataset not in {"9km", "1km", "1kmglobal"}:
         dataset = "9km"
     data_dir = _data_dir(dataset)
     year_dir = data_dir / year
@@ -547,10 +552,11 @@ def year_browser(year: str, dataset: str = Query("9km")):
     if not files:
         raise HTTPException(status_code=404, detail="No files")
 
-    res_label = "~1km (CONUS)" if dataset == "1km" else "~9km (global)"
+    res_label = "~1km (GLOBAL)" if dataset == "1kmglobal" else ("~1km (CONUS)" if dataset == "1km" else "~9km (global)")
     home = f"/?dataset={dataset}" if dataset != "9km" else "/"
     active_9 = "dataset-btn-active" if dataset == "9km" else ""
     active_1 = "dataset-btn-active" if dataset == "1km" else ""
+    active_g = "dataset-btn-active" if dataset == "1kmglobal" else ""
     dl_qs = f"?dataset={dataset}" if dataset != "9km" else ""
 
     rows = ""
@@ -583,7 +589,8 @@ def year_browser(year: str, dataset: str = Query("9km")):
         <p class="subtitle">BIO01-BIO19 · ERA5-Land · {res_label} · {len(files)} files</p>
         <div class="dataset-toggle" role="group" aria-label="Dataset resolution">
             <button class="dataset-btn {active_9}" onclick="setDataset('9km')">9 km</button>
-            <button class="dataset-btn {active_1}" onclick="setDataset('1km')">1 km</button>
+            <button class="dataset-btn {active_1}" onclick="setDataset('1km')">1 km · CONUS</button>
+            <button class="dataset-btn {active_g}" onclick="setDataset('1kmglobal')">1 km · GLOBAL</button>
         </div>
     </div>
     <div class="container">
@@ -609,7 +616,7 @@ def year_browser(year: str, dataset: str = Query("9km")):
 # ── API ─────────────────────────────────────────────────────────────────────
 @app.get("/api/years")
 def list_years(dataset: str = Query("9km")):
-    if dataset not in {"9km", "1km"}:
+    if dataset not in {"9km", "1km", "1kmglobal"}:
         dataset = "9km"
     data = _scan_years(_data_dir(dataset))
     return {"years": sorted(data.keys()), "count": len(data), "dataset": dataset}
@@ -620,7 +627,7 @@ def list_variables():
 
 @app.get("/api/summary")
 def summary(dataset: str = Query("9km")):
-    if dataset not in {"9km", "1km"}:
+    if dataset not in {"9km", "1km", "1kmglobal"}:
         dataset = "9km"
     data_dir = _data_dir(dataset)
     data = _scan_years(data_dir)
@@ -628,7 +635,7 @@ def summary(dataset: str = Query("9km")):
     for year, files in data.items():
         vars_in_year = sorted(set(f.split("_")[0] for f in files if f.endswith(".tif")))
         inventory[year] = {"count": len(files), "variables": vars_in_year}
-    res = "~1km (CONUS)" if dataset == "1km" else "~0.1° (~9km, global)"
+    res = "~1km (GLOBAL)" if dataset == "1kmglobal" else ("~1km (CONUS)" if dataset == "1km" else "~0.1° (~9km, global)")
     return {
         "source": "ERA5-Land", "spatial_resolution": res, "dataset": dataset,
         "temporal_coverage": f"{min(data.keys())}-{max(data.keys())}" if data else "N/A",
@@ -638,7 +645,7 @@ def summary(dataset: str = Query("9km")):
 
 @app.get("/api/download/{year}/{filename}")
 def download_file(year: str, filename: str, dataset: str = Query("9km")):
-    if dataset not in {"9km", "1km"}:
+    if dataset not in {"9km", "1km", "1kmglobal"}:
         dataset = "9km"
     filepath = _data_dir(dataset) / year / filename
     if not filepath.exists() or not filepath.is_file():
@@ -647,7 +654,7 @@ def download_file(year: str, filename: str, dataset: str = Query("9km")):
 
 @app.get("/api/scripts")
 def generate_scripts(start: int = Query(1980), end: int = Query(2020), fmt: str = Query("bash"), download: str = Query(None), dataset: str = Query("9km")):
-    if dataset not in {"9km", "1km"}:
+    if dataset not in {"9km", "1km", "1kmglobal"}:
         dataset = "9km"
     script = _dl_script(start, end, fmt, dataset)
     if download:
@@ -656,7 +663,7 @@ def generate_scripts(start: int = Query(1980), end: int = Query(2020), fmt: str 
 
 @app.get("/{year}/{filename}")
 def direct_download(year: str, filename: str, dataset: str = Query("9km")):
-    if dataset not in {"9km", "1km"}:
+    if dataset not in {"9km", "1km", "1kmglobal"}:
         dataset = "9km"
     filepath = _data_dir(dataset) / year / filename
     if not filepath.exists() or not filepath.is_file():
@@ -667,7 +674,7 @@ def direct_download(year: str, filename: str, dataset: str = Query("9km")):
 
 
 def _dl_script(start: int, end: int, fmt: str, dataset: str = "9km") -> str:
-    if dataset not in {"9km", "1km"}:
+    if dataset not in {"9km", "1km", "1kmglobal"}:
         dataset = "9km"
     data_dir = _data_dir(dataset)
     years = _scan_years(data_dir)

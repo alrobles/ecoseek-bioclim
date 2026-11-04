@@ -21,13 +21,15 @@ services:
     environment:
       BIOCLIM_DATA_DIR_9KM: "/data"
       BIOCLIM_DATA_DIR_1KM: "/data-1km"
+      BIOCLIM_DATA_DIR_1KM_GLOBAL: "/data-1km-global"
       BIOCLIM_PORT: "8650"
     volumes:
       - /media/reumanlab/TOSHIBA_EXT/era5-bioclim:/data:ro
-      - /media/reumanlab/TOSHIBA_EXT/era5-bioclim-1km:/data-1km:ro
+      - /media/reumanlab/TOSHIBA_EXT/biostaging-1986-2025:/data-1km:ro
+      - /media/reumanlab/TOSHIBA_EXT/biostaging-global-1986-2025:/data-1km-global:ro
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-sf", "http://localhost:8650/api/years"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8650/api/years', timeout=5)"]
       interval: 30s
       timeout: 5s
       retries: 3

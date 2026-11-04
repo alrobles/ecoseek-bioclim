@@ -1,0 +1,10 @@
+# Temporary override (2026-10-08): Toshiba disk auto-mounted at TOSHIBA_EXT2.
+# TOSHIBA_EXT and TOSHIBA_EXT1 are empty placeholder dirs created by docker
+# on boots where the disk wasn't mounted yet. Remove this file (and the
+# placeholders) once the disk mounts at /media/reumanlab/TOSHIBA_EXT again.
+services:
+  ecoseek-bioclim:
+    volumes:
+      - /media/reumanlab/TOSHIBA_EXT2/era5-bioclim:/data:ro
+      - /media/reumanlab/TOSHIBA_EXT2/biostaging-1986-2025:/data-1km:ro
+      - /media/reumanlab/TOSHIBA_EXT2/biostaging-global-1986-2025:/data-1km-global:ro
